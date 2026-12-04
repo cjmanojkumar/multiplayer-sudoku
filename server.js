@@ -12,29 +12,62 @@ const io = new Server(server);
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-const DB_FILE = path.join(__dirname, 'database.json');
+const GIST_ID = process.env.GIST_ID;
+const GITHUB_TOKEN = process.env.GITHUB_TOKEN;
 
-function loadDB() {
-  if (!fs.existsSync(DB_FILE)) {
-    const initialData = {
-      users: [],
-      adminSecretKey: 'SUDOKU_SUPER_ADMIN_2026'
-    };
-    fs.writeFileSync(DB_FILE, JSON.stringify(initialData, null, 2));
-    return initialData;
+let memoryDB = {
+  users: [],
+  adminSecretKey: 'SUDOKU_SUPER_ADMIN_2026'
+};
+
+async function initDB() {
+  if (!GIST_ID || !GITHUB_TOKEN) {
+    console.log('Running with temporary in-memory DB (set GIST_ID and GITHUB_TOKEN to persist)');
+    return;
   }
   try {
-    return JSON.parse(fs.readFileSync(DB_FILE, 'utf8'));
+    const res = await fetch(`https://api.github.com/gists/${GIST_ID}`, {
+      headers: { Authorization: `Bearer ${GITHUB_TOKEN}` }
+    });
+    const data = await res.json();
+    if (data.files && data.files['database.json']) {
+      memoryDB = JSON.parse(data.files['database.json'].content);
+      console.log(`Loaded ${memoryDB.users.length} users from GitHub Gist.`);
+    }
   } catch (err) {
-    return { users: [], adminSecretKey: 'SUDOKU_SUPER_ADMIN_2026' };
+    console.error('Failed to load from Gist:', err);
   }
 }
 
-function saveDB(data) {
-  fs.writeFileSync(DB_FILE, JSON.stringify(data, null, 2));
+function loadDB() {
+  return memoryDB;
 }
 
-loadDB();
+async function saveDB(data) {
+  memoryDB = data;
+  if (!GIST_ID || !GITHUB_TOKEN) return;
+
+  try {
+    await fetch(`https://api.github.com/gists/${GIST_ID}`, {
+      method: 'PATCH',
+      headers: {
+        Authorization: `Bearer ${GITHUB_TOKEN}`,
+        'Content-Type': 'application/json'
+      },
+      body: JSON.stringify({
+        files: {
+          'database.json': {
+            content: JSON.stringify(data, null, 2)
+          }
+        }
+      })
+    });
+  } catch (err) {
+    console.error('Failed to save to Gist:', err);
+  }
+}
+
+initDB();
 
 const onlineUsers = new Map();
 
